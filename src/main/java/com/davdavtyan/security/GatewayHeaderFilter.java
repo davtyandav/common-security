@@ -28,32 +28,39 @@ public class GatewayHeaderFilter extends OncePerRequestFilter {
         String userEmail = request.getHeader("X-User-Email");
         String userRoles = request.getHeader("X-User-Roles");
 
-        if (userIsValid(userEmail, userRoles)) {
+        if (userEmail != null && !userEmail.isBlank() && noAuthenticationYet()) {
+            List<SimpleGrantedAuthority> authorities = toAuthorities(userRoles);
 
-            // Преобразуем строки ролей в объекты GrantedAuthority
-            List<SimpleGrantedAuthority> authorities = Arrays.stream(userRoles.split(","))
-                    .map(String::trim)
-                    .filter(role -> !role.isEmpty())
-                    .map(role -> role.startsWith("ROLE_")
-                            ? role
-                            : "ROLE_" + role)
-                    .map(SimpleGrantedAuthority::new)
-                    .toList();
+            // Без ролей не аутентифицируем: пользователь без прав не должен проходить как вошедший
+            if (!authorities.isEmpty()) {
+                // Создаем объект аутентификации без проверки пароля (так как Gateway уже провалидировал JWT)
+                var authToken = new UsernamePasswordAuthenticationToken(userEmail, null, authorities);
 
-            // Создаем объект аутентификации без проверки пароля (так как Gateway уже провалидировал JWT)
-            var authToken = new UsernamePasswordAuthenticationToken(userEmail, null, authorities);
-
-            SecurityContextHolder.getContext()
-                    .setAuthentication(authToken);
+                SecurityContextHolder.getContext()
+                        .setAuthentication(authToken);
+            }
         }
 
         filterChain.doFilter(request, response);
     }
 
-    private boolean userIsValid(String userEmail, String userRoles) {
-        return userEmail != null
-                && userRoles != null
-                && SecurityContextHolder.getContext()
-                .getAuthentication() == null;
+    // Преобразуем строки ролей в объекты GrantedAuthority; пустые элементы пропускаются
+    private List<SimpleGrantedAuthority> toAuthorities(String userRoles) {
+        if (userRoles == null) {
+            return List.of();
+        }
+        return Arrays.stream(userRoles.split(","))
+                .map(String::trim)
+                .filter(role -> !role.isEmpty())
+                .map(role -> role.startsWith("ROLE_")
+                        ? role
+                        : "ROLE_" + role)
+                .map(SimpleGrantedAuthority::new)
+                .toList();
     }
+
+    private boolean noAuthenticationYet() {
+        return SecurityContextHolder.getContext().getAuthentication() == null;
+    }
+
 }
